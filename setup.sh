@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# One-time setup on a fresh Oracle Cloud Ubuntu VM (Arm / Ampere A1 or x86).
+# Installs Docker + Compose, creates .env with a setup token, and starts Bifrost.
+# Usage: ./setup.sh
+set -euo pipefail
+
+cd "$(dirname "$0")"
+
+# 1. Docker (official convenience script; includes the compose plugin)
+if ! command -v docker >/dev/null 2>&1; then
+  echo "==> Installing Docker"
+  curl -fsSL https://get.docker.com | sudo sh
+  sudo usermod -aG docker "$USER"
+  echo "==> Docker installed. You were added to the 'docker' group;"
+  echo "    commands below use sudo, or log out and back in to drop it."
+fi
+
+# 2. .env with a random dashboard setup token
+if [ ! -f .env ]; then
+  echo "==> Creating .env"
+  cp .env.example .env
+  token="$(openssl rand -hex 32)"
+  sed -i "s/^BIFROST_SETUP_TOKEN=.*/BIFROST_SETUP_TOKEN=${token}/" .env
+  chmod 600 .env
+  echo "==> Setup token (save it; you need it once to create the admin login):"
+  echo "    ${token}"
+fi
+
+mkdir -p data
+
+# 3. Remind about API keys before first start
+if ! grep -Eq '^(OPENAI|ANTHROPIC|GEMINI)_API_KEY=.+' .env; then
+  echo
+  echo "!! No API keys in .env yet. Add at least one, then run:"
+  echo "   sudo docker compose up -d"
+  exit 0
+fi
+
+# 4. Start
+echo "==> Starting Bifrost"
+sudo docker compose pull
+sudo docker compose up -d
+sudo docker compose ps
+echo
+echo "Bifrost is listening on 127.0.0.1:8080 on this VM (not public)."
+echo "From your laptop:  ssh -L 8080:localhost:8080 ubuntu@<VM_PUBLIC_IP>"
+echo "Then open:         http://localhost:8080"
