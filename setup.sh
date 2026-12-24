@@ -28,18 +28,17 @@ fi
 
 mkdir -p data
 
-# 3. Remind about API keys before first start
-if ! grep -Eq '^(OPENAI|ANTHROPIC|GEMINI)_API_KEY=.+' .env; then
+# 3. Build config.json from the keys in .env (only providers with keys are enabled)
+if ! python3 render_config.py; then
   echo
-  echo "!! No API keys in .env yet. Add at least one, then run:"
-  echo "   sudo docker compose up -d"
+  echo "!! Add at least one provider key to .env (nano .env), then re-run ./setup.sh"
   exit 0
 fi
 
-# 4. Start
+# 4. Start (recreate so a changed config.json is picked up)
 echo "==> Starting Bifrost"
 sudo docker compose pull
-sudo docker compose up -d
+sudo docker compose up -d --force-recreate
 sudo docker compose ps
 echo
 echo "Bifrost is listening on 127.0.0.1:8080 on this VM (not public)."

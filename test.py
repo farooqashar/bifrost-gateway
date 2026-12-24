@@ -18,12 +18,36 @@ BASE_URL = os.environ.get("BIFROST_URL", "http://localhost:8080")
 # Virtual key, only needed if you turn on governance / virtual keys in the UI.
 VIRTUAL_KEY = os.environ.get("BIFROST_VIRTUAL_KEY")
 
-# provider/model, matching config.json. Remove any you don't have keys for.
-MODELS = [
-    "openai/gpt-4o-mini",
-    "anthropic/claude-haiku-4-5",
-    "gemini/gemini-2.5-flash",
-]
+# A cheap test model per provider. Only providers enabled in config.json are
+# tested. Override with TEST_MODELS="anthropic/claude-haiku-4-5,azure/gpt-4o-mini".
+DEFAULT_MODELS = {
+    "anthropic": "anthropic/claude-haiku-4-5",
+    "openai": "openai/gpt-4o-mini",
+    "gemini": "gemini/gemini-2.5-flash",
+    "azure": "azure/gpt-4o-mini",
+}
+
+
+def enabled_models():
+    if os.environ.get("TEST_MODELS"):
+        return [m.strip() for m in os.environ["TEST_MODELS"].split(",") if m.strip()]
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")
+    try:
+        with open(path) as f:
+            providers = json.load(f).get("providers", {})
+    except FileNotFoundError:
+        return list(DEFAULT_MODELS.values())
+    models = []
+    for name, cfg in providers.items():
+        if name == "azure":
+            aliases = cfg["keys"][0].get("aliases") or {}
+            models.append(f"azure/{next(iter(aliases))}" if aliases else DEFAULT_MODELS["azure"])
+        elif name in DEFAULT_MODELS:
+            models.append(DEFAULT_MODELS[name])
+    return models
+
+
+MODELS = enabled_models()
 
 
 def chat(model, prompt, fallbacks=None):

@@ -2,11 +2,13 @@
 
 A self-hosted [Bifrost](https://github.com/maximhq/bifrost) LLM gateway on an Oracle Cloud **Always Free** VM.
 
-One OpenAI-compatible endpoint in front of OpenAI, Anthropic and Gemini, with failover, load balancing, budgets and request logs. It's a learning setup for comparing Bifrost against LiteLLM.
+One OpenAI-compatible endpoint in front of Anthropic, OpenAI, Gemini and Azure OpenAI / AI Foundry, with failover, load balancing, budgets and request logs. It's a learning setup for comparing Bifrost against LiteLLM.
 
 ```
-laptop ──ssh tunnel──▶ Oracle VM (127.0.0.1:8080) ──▶ Bifrost ──▶ OpenAI / Anthropic / Gemini
+laptop ──ssh tunnel──▶ VM (127.0.0.1:8080) ──▶ Bifrost ──▶ Anthropic / OpenAI / Gemini / Azure
 ```
+
+Providers turn on automatically: put a key in `.env`, run `python3 render_config.py`, restart. No JSON editing.
 
 The gateway is **never exposed to the internet**. Docker binds it to `127.0.0.1` on the VM, and you reach it through an SSH tunnel. Anyone who could reach it could spend your API credits.
 
@@ -15,10 +17,23 @@ The gateway is **never exposed to the internet**. Docker binds it to `127.0.0.1`
 | File | Purpose |
 |---|---|
 | `docker-compose.yml` | Runs Bifrost (multi-arch image, works on Arm) with persistent `data/` |
-| `config.json` | Providers and keys (read from env vars). Seeds Bifrost's SQLite config on startup |
-| `.env.example` | API keys, dashboard setup token, optional version pin |
-| `setup.sh` | Installs Docker, creates `.env` with a setup token, starts the gateway |
-| `test.py` | Smoke test via the tunnel, with no dependencies. `--fallback` demos failover |
+| `render_config.py` | Builds `config.json` from whichever provider keys are set in `.env` (generated file, git-ignored; holds only `env.VAR` references) |
+| `.env.example` | Provider keys (Anthropic, OpenAI, Gemini, Azure), dashboard setup token, optional version pin |
+| `setup.sh` | Installs Docker, creates `.env` with a setup token, renders the config, starts the gateway |
+| `test.py` | Smoke test via the tunnel, with no dependencies. Tests each enabled provider; `--fallback` demos failover |
+
+### Supported providers
+
+| Provider | `.env` keys | Example model to call |
+|---|---|---|
+| Anthropic | `ANTHROPIC_API_KEY` | `anthropic/claude-haiku-4-5` |
+| OpenAI | `OPENAI_API_KEY` | `openai/gpt-4o-mini` |
+| Gemini | `GEMINI_API_KEY` | `gemini/gemini-2.5-flash` |
+| Azure OpenAI / AI Foundry | `AZURE_API_KEY`, `AZURE_ENDPOINT`, optional `AZURE_DEPLOYMENTS` | `azure/gpt-4o-mini` |
+
+For Azure, `AZURE_DEPLOYMENTS` maps model names to your deployment names (`gpt-4o-mini=my-mini,gpt-4.1=prod-41`). Leave it blank if your deployments are named after the models.
+
+To add a provider later, run `nano .env` and fill in its key(s), then `python3 render_config.py && sudo docker compose up -d --force-recreate`.
 
 ## Cost
 
@@ -48,11 +63,11 @@ ssh ubuntu@<VM_PUBLIC_IP>
 git clone https://github.com/farooqashar/bifrost-gateway.git
 cd bifrost-gateway
 ./setup.sh                 # installs Docker, creates .env, prints a setup token
-nano .env                  # add the API keys you have
-sudo docker compose up -d
+nano .env                  # add the API keys you have (any subset)
+./setup.sh                 # renders config.json for those providers and starts Bifrost
 ```
 
-Remove any provider you don't have a key for from `config.json` (and from `MODELS` in `test.py`).
+`setup.sh` prints which providers it enabled and which it skipped.
 
 ## 3. Connect from your laptop
 
@@ -76,7 +91,7 @@ from openai import OpenAI
 
 client = OpenAI(base_url="http://localhost:8080/v1", api_key="unused")
 r = client.chat.completions.create(
-    model="anthropic/claude-haiku-4-5",          # any provider/model in config.json
+    model="anthropic/claude-haiku-4-5",          # any enabled provider/model
     messages=[{"role": "user", "content": "Hello via Bifrost"}],
     extra_body={"fallbacks": ["openai/gpt-4o-mini", "gemini/gemini-2.5-flash"]},
 )
@@ -101,7 +116,7 @@ sudo docker compose pull && sudo docker compose up -d   # upgrade
 sudo docker compose down             # stop
 ```
 
-Config made in the UI is stored in `data/config.db`. Editing an entry in `config.json` overwrites that entry's DB copy on the next restart.
+Config made in the UI is stored in `data/config.db`. Re-running `render_config.py` with changed keys updates those providers' DB copies on the next restart. Removing a key from `.env` stops it being seeded, but a provider already in the database stays until you delete it in the UI.
 
 ## Tear down
 
