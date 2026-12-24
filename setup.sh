@@ -28,15 +28,28 @@ if ! command -v docker >/dev/null 2>&1; then
   echo "    commands below use sudo, or log out and back in to drop it."
 fi
 
-# 2. .env with a random dashboard setup token
+# 2. .env, then fill in any missing generated secrets (never overwrites yours)
 if [ ! -f .env ]; then
   echo "==> Creating .env"
   cp .env.example .env
-  token="$(openssl rand -hex 32)"
-  sed -i "s/^BIFROST_SETUP_TOKEN=.*/BIFROST_SETUP_TOKEN=${token}/" .env
-  chmod 600 .env
-  echo "==> Setup token (save it; you need it once to create the admin login):"
-  echo "    ${token}"
+fi
+chmod 600 .env
+set_if_blank() {  # set_if_blank VAR value: only fills VAR if it's empty or missing
+  local var="$1" value="$2"
+  if grep -q "^${var}=." .env; then return 1; fi
+  if grep -q "^${var}=" .env; then
+    sed -i "s|^${var}=.*|${var}=${value}|" .env
+  else
+    echo "${var}=${value}" >> .env
+  fi
+}
+set_if_blank BIFROST_SETUP_TOKEN "$(openssl rand -hex 32)" || true
+set_if_blank BIFROST_ADMIN_USERNAME "admin" || true
+if set_if_blank BIFROST_ADMIN_PASSWORD "$(openssl rand -base64 18 | tr -d '/+=')"; then
+  echo "==> Generated a dashboard password. See it with:  grep ADMIN .env"
+fi
+if set_if_blank BIFROST_VIRTUAL_KEY "sk-bf-$(openssl rand -hex 24)"; then
+  echo "==> Generated a virtual key for apps. See it with: grep VIRTUAL_KEY .env"
 fi
 
 mkdir -p data

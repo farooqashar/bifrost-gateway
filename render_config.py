@@ -97,6 +97,31 @@ def main():
         "providers": providers,
         "config_store": {"enabled": True, "type": "sqlite", "config": {"path": "./config.db"}},
     }
+
+    governance = {}
+    # Dashboard login from .env instead of the setup form
+    if env.get("BIFROST_ADMIN_USERNAME") and env.get("BIFROST_ADMIN_PASSWORD"):
+        auth = {
+            "is_enabled": True,
+            "admin_username": "env.BIFROST_ADMIN_USERNAME",
+            "admin_password": "env.BIFROST_ADMIN_PASSWORD",
+        }
+        if env.get("BIFROST_SETUP_TOKEN"):
+            auth["setup_token"] = "env.BIFROST_SETUP_TOKEN"
+        governance["auth_config"] = auth
+        print("Dashboard login: from .env (BIFROST_ADMIN_USERNAME)")
+    # A virtual key that can use every enabled provider
+    if env.get("BIFROST_VIRTUAL_KEY"):
+        governance["virtual_keys"] = [{
+            "id": "vk-default",
+            "name": "default",
+            "value": "env.BIFROST_VIRTUAL_KEY",
+            "is_active": True,
+            "allow_all_providers": True,
+        }]
+        print("Virtual key:     from .env (BIFROST_VIRTUAL_KEY)")
+    if governance:
+        config["governance"] = governance
     (HERE / "config.json").write_text(json.dumps(config, indent=2) + "\n")
     print("Enabled: ", ", ".join(providers))
     if skipped:

@@ -65,7 +65,7 @@ ssh my-bifrost-host
 sudo apt-get update && sudo apt-get install -y git   # Debian images may not have git
 git clone https://github.com/farooqashar/bifrost-gateway.git
 cd bifrost-gateway
-./setup.sh        # installs Docker, creates .env, prints a setup token: save it
+./setup.sh        # installs Docker, creates .env with a dashboard login and virtual key
 nano .env         # fill in any subset of provider keys
 ./setup.sh        # renders config.json for those providers and starts Bifrost
 python3 test.py   # smoke test from the server itself
@@ -81,16 +81,26 @@ ssh -N -L 8080:localhost:8080 my-bifrost-host
 
 Leave that running, then open the **dashboard** at http://localhost:8080.
 
-**Lock the dashboard.** A fresh Bifrost has no password. Even behind the tunnel, set one: **Workspace → Config → Security → Password protect the dashboard**, enter a username and password, and paste `BIFROST_SETUP_TOKEN` from `.env`.
+Log in with the username and password from `.env` on the server (`grep ADMIN .env`). Save them in your password manager.
 
-**Create a virtual key.** Bifrost rejects requests without one (`401 virtual_key_required`). In the dashboard: **Governance → Virtual Keys → Create**, allow the providers you use, and optionally set a monthly budget. Then on the server:
+`setup.sh` generates three things into `.env` the first time, and never overwrites values you set:
+
+| `.env` value | What it's for |
+|---|---|
+| `BIFROST_ADMIN_USERNAME` / `BIFROST_ADMIN_PASSWORD` | Dashboard login (default username `admin`, random password) |
+| `BIFROST_VIRTUAL_KEY` | Sent by apps as the `x-bf-vk` header. Bifrost rejects requests without one (`401 virtual_key_required`). This key can use every enabled provider; make extra keys with their own budgets in the dashboard under **Governance → Virtual Keys** |
+| `BIFROST_SETUP_TOKEN` | Only needed if you create the admin account in the dashboard form instead |
+
+### Reset the dashboard login
+
+Edit `BIFROST_ADMIN_USERNAME` / `BIFROST_ADMIN_PASSWORD` in `.env` (or blank the password to get a new random one), then rebuild the config database. Request logs are kept; changes you made in the dashboard UI are lost, while everything from `.env` is re-seeded:
 
 ```bash
-echo 'BIFROST_VIRTUAL_KEY=<your-virtual-key>' >> .env
-python3 test.py
+sudo docker compose down
+sudo rm -f data/config.db
+./setup.sh
+grep ADMIN .env
 ```
-
-Send it as the `x-bf-vk` header on every request.
 
 ## 4. Use it like OpenAI
 
