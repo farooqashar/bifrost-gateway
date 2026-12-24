@@ -83,12 +83,25 @@ Leave that running, then open the **dashboard** at http://localhost:8080.
 
 **Lock the dashboard.** A fresh Bifrost has no password. Even behind the tunnel, set one: **Workspace → Config → Security → Password protect the dashboard**, enter a username and password, and paste `BIFROST_SETUP_TOKEN` from `.env`.
 
+**Create a virtual key.** Bifrost rejects requests without one (`401 virtual_key_required`). In the dashboard: **Governance → Virtual Keys → Create**, allow the providers you use, and optionally set a monthly budget. Then on the server:
+
+```bash
+echo 'BIFROST_VIRTUAL_KEY=<your-virtual-key>' >> .env
+python3 test.py
+```
+
+Send it as the `x-bf-vk` header on every request.
+
 ## 4. Use it like OpenAI
 
 ```python
 from openai import OpenAI
 
-client = OpenAI(base_url="http://localhost:8080/v1", api_key="unused")
+client = OpenAI(
+    base_url="http://localhost:8080/v1",
+    api_key="unused",
+    default_headers={"x-bf-vk": "<your-virtual-key>"},
+)
 r = client.chat.completions.create(
     model="anthropic/claude-haiku-4-5",          # any enabled provider/model
     messages=[{"role": "user", "content": "Hello via Bifrost"}],
@@ -99,7 +112,14 @@ print(r.choices[0].message.content)
 
 Drop-in base URLs also exist for native SDKs: `http://localhost:8080/openai`, `/anthropic`, `/genai`.
 
-To run `test.py` from your laptop through the tunnel, name the models since the laptop has no `config.json`: `TEST_MODELS=anthropic/claude-haiku-4-5 python3 test.py`.
+With curl:
+
+```bash
+curl localhost:8080/v1/chat/completions -H "Content-Type: application/json" -H "x-bf-vk: <your-virtual-key>" \
+  -d '{"model":"anthropic/claude-haiku-4-5","messages":[{"role":"user","content":"hi"}]}'
+```
+
+To run `test.py` from your laptop through the tunnel, pass the key and models since the laptop has no `.env` or `config.json`: `BIFROST_VIRTUAL_KEY=... TEST_MODELS=anthropic/claude-haiku-4-5 python3 test.py`.
 
 ## Move to a new server
 
@@ -128,7 +148,7 @@ Starting fresh instead? Skip the backup: clone, `./setup.sh`, fill in `.env`, `.
 
 - **Failover:** `python3 test.py --fallback`, or put a bad key on one provider in the UI
 - **Load balancing:** add a second key for one provider with different `weight`s
-- **Budgets / virtual keys:** create a virtual key with a $1 budget in the UI, then send `x-bf-vk: <key>` (`BIFROST_VIRTUAL_KEY=... python3 test.py`)
+- **Budgets:** give a second virtual key a $1 budget and watch Bifrost block it once spent
 - **Logs:** watch requests, latency and cost in the dashboard
 - **Compare with LiteLLM:** same calls, compare config style, UI and overhead
 

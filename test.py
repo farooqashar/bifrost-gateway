@@ -15,8 +15,24 @@ import urllib.error
 import urllib.request
 
 BASE_URL = os.environ.get("BIFROST_URL", "http://localhost:8080")
-# Virtual key, only needed if you turn on governance / virtual keys in the UI.
-VIRTUAL_KEY = os.environ.get("BIFROST_VIRTUAL_KEY")
+def _from_dotenv(name):
+    """Read one value from .env next to this script, if present."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
+    try:
+        with open(path) as f:
+            for line in f:
+                if line.strip().startswith(f"{name}="):
+                    value = line.split("=", 1)[1].strip().strip('"').strip("'")
+                    return value or None
+    except FileNotFoundError:
+        pass
+    return None
+
+
+# Virtual key: Bifrost requires one per request (x-bf-vk header). Create it in
+# the dashboard under Governance -> Virtual Keys, then put
+# BIFROST_VIRTUAL_KEY=... in .env (or export it when testing from a laptop).
+VIRTUAL_KEY = os.environ.get("BIFROST_VIRTUAL_KEY") or _from_dotenv("BIFROST_VIRTUAL_KEY")
 
 # A cheap test model per provider. Only providers enabled in config.json are
 # tested. Override with TEST_MODELS="anthropic/claude-haiku-4-5,azure/gpt-4o-mini".
