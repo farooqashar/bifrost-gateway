@@ -40,6 +40,10 @@ if [ ! -f .env ]; then
 fi
 
 mkdir -p data
+# Bifrost runs as UID 1000, GID 0 inside the container; the host user that
+# owns data/ varies by image (ubuntu is 1001 on Oracle), so hand it over.
+sudo chown -R 1000:0 data
+sudo chmod -R u+rwX,g+rwX data
 
 # 3. Build config.json from the keys in .env (only providers with keys are enabled)
 if ! python3 render_config.py; then
@@ -52,7 +56,24 @@ fi
 echo "==> Starting Bifrost"
 sudo docker compose pull
 sudo docker compose up -d --force-recreate
+
+# Wait until Bifrost reports healthy (or show why it didn't)
+echo "==> Waiting for Bifrost to become healthy"
+status=""
+for _ in $(seq 1 30); do
+  status="$(sudo docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' bifrost 2>/dev/null || true)"
+  case "$status" in
+    healthy|running) break ;;
+  esac
+  sleep 2
+done
 sudo docker compose ps
+if [ "$status" != "healthy" ] && [ "$status" != "running" ]; then
+  echo
+  echo "!! Bifrost isn't healthy (status: ${status:-unknown}). Last log lines:"
+  sudo docker compose logs --tail 20
+  exit 1
+fi
 echo
 echo "Bifrost is listening on 127.0.0.1:8080 on this VM (not public)."
 echo "From your laptop:  ssh -N -L 8080:localhost:8080 <your-ssh-host-alias>"
