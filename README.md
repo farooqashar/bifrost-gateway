@@ -1,6 +1,6 @@
 # bifrost-gateway
 
-A self-hosted [Bifrost](https://github.com/maximhq/bifrost) LLM gateway on an Oracle Cloud **Always Free** VM.
+A self-hosted [Bifrost](https://github.com/maximhq/bifrost) LLM gateway that deploys the same way on any small Ubuntu/Debian VM: Oracle Cloud, GCP, Linode/Akamai, or anything else.
 
 One OpenAI-compatible endpoint in front of Anthropic, OpenAI, Gemini and Azure OpenAI / AI Foundry, with failover, load balancing, budgets and request logs. It's a learning setup for comparing Bifrost against LiteLLM.
 
@@ -8,21 +8,22 @@ One OpenAI-compatible endpoint in front of Anthropic, OpenAI, Gemini and Azure O
 laptop ──ssh tunnel──▶ VM (127.0.0.1:8080) ──▶ Bifrost ──▶ Anthropic / OpenAI / Gemini / Azure
 ```
 
-Providers turn on automatically: put a key in `.env`, run `python3 render_config.py`, restart. No JSON editing.
-
-The gateway is **never exposed to the internet**. Docker binds it to `127.0.0.1` on the VM, and you reach it through an SSH tunnel. Anyone who could reach it could spend your API credits.
+- **Providers turn on automatically:** put a key in `.env`, re-run `./setup.sh`. No JSON editing.
+- **Moving servers is two commands:** `./backup.sh` on the old host, `./backup.sh restore` on the new one.
+- **Never exposed to the internet:** Docker binds it to `127.0.0.1` and you reach it through an SSH tunnel. Anyone who could reach it could spend your API credits.
 
 ## Files
 
 | File | Purpose |
 |---|---|
-| `docker-compose.yml` | Runs Bifrost (multi-arch image, works on Arm) with persistent `data/` |
+| `setup.sh` | Idempotent setup for any Ubuntu/Debian VM: adds swap on tiny VMs, installs Docker, creates `.env` with a setup token, renders the config, starts Bifrost |
 | `render_config.py` | Builds `config.json` from whichever provider keys are set in `.env` (generated file, git-ignored; holds only `env.VAR` references) |
-| `.env.example` | Provider keys (Anthropic, OpenAI, Gemini, Azure), dashboard setup token, optional version pin |
-| `setup.sh` | Installs Docker, creates `.env` with a setup token, renders the config, starts the gateway |
-| `test.py` | Smoke test via the tunnel, with no dependencies. Tests each enabled provider; `--fallback` demos failover |
+| `backup.sh` | Backs up `.env` + `data/` into one archive, and restores it on a new server |
+| `docker-compose.yml` | Runs Bifrost (multi-arch image: Arm and x86) with persistent `data/`, bound to localhost |
+| `.env.example` | Provider keys, dashboard setup token, optional version pin |
+| `test.py` | Dependency-free smoke test of each enabled provider; `--fallback` demos failover |
 
-### Supported providers
+## Supported providers
 
 | Provider | `.env` keys | Example model to call |
 |---|---|---|
@@ -31,58 +32,56 @@ The gateway is **never exposed to the internet**. Docker binds it to `127.0.0.1`
 | Gemini | `GEMINI_API_KEY` | `gemini/gemini-2.5-flash` |
 | Azure OpenAI / AI Foundry | `AZURE_API_KEY`, `AZURE_ENDPOINT`, optional `AZURE_DEPLOYMENTS` | `azure/gpt-4o-mini` |
 
-For Azure, `AZURE_DEPLOYMENTS` maps model names to your deployment names (`gpt-4o-mini=my-mini,gpt-4.1=prod-41`). Leave it blank if your deployments are named after the models.
+- **Azure:** `AZURE_DEPLOYMENTS` maps model names to your deployment names (`gpt-4o-mini=my-mini,gpt-4.1=prod-41`). Leave it blank if your deployments are named after the models.
+- **Gemini on Google Cloud credits:** create the key in AI Studio on a project linked to your GCP billing account, so calls draw on credits instead of the free-tier quota.
 
-To add a provider later, run `nano .env` and fill in its key(s), then `python3 render_config.py && sudo docker compose up -d --force-recreate`.
+## 1. Get a VM
 
-## Cost
+Any Ubuntu 22.04/24.04 or Debian 12 VM with SSH access works. Bifrost is light: 1 GB RAM is enough (setup adds swap).
 
-| Item | Cost |
-|---|---|
-| Bifrost | Free (Apache 2.0) |
-| Oracle VM | Free: Always Free Ampere A1 allows up to 2 OCPU / 12 GB total; this uses 1 OCPU / 6 GB |
-| Public IP, egress | Free (10 TB/month outbound) |
-| LLM calls | **Not free**: billed by each provider at normal rates. Use cheap models |
+| Host | Shape | Notes |
+|---|---|---|
+| Oracle Cloud | `VM.Standard.A1.Flex` (Arm), 1–2 OCPU / 6–12 GB | Always Free. Often "Out of host capacity": try other availability domains, or upgrade to Pay As You Go (A1 stays free) |
+| Oracle Cloud | `VM.Standard.E5.Flex` (x86) | Paid; fine on trial credits |
+| GCP | `e2-micro` in us-east1 / us-central1 / us-west1, 30 GB standard disk | Free tier VM. An external IPv4 costs ~$3.65/month |
+| Linode / Akamai | Nanode 1 GB | ~$5/month |
 
-## 1. Create the Oracle VM
+Give it a public IPv4 for SSH, and open **no ports besides 22**. Pick the x86 image for x86 shapes and the `aarch64` image for Arm shapes.
 
-In the OCI console: **Compute → Instances → Create instance**
+Add it to `~/.ssh/config` on your laptop:
 
-- **Image:** Canonical Ubuntu 24.04 (or 22.04)
-- **Shape:** Ampere → `VM.Standard.A1.Flex`, **1 OCPU, 6 GB** (Always Free eligible label)
-- **Networking:** default VCN, public subnet, assign a public IPv4 (needed for SSH only)
-- **SSH keys:** upload your public key (`~/.ssh/id_ed25519.pub`)
-- **Boot volume:** default (≤200 GB total stays free)
-
-If you get *"Out of host capacity"*, try another availability domain or retry later. Don't open any ports beyond 22.
+```
+Host my-bifrost-host
+  HostName <PUBLIC_IP>
+  User ubuntu              # ubuntu on Oracle/Ubuntu images; your username on GCP; root on Linode
+  IdentityFile ~/.ssh/<key>
+  IdentitiesOnly yes
+```
 
 ## 2. Deploy
 
 ```bash
-ssh ubuntu@<VM_PUBLIC_IP>
+ssh my-bifrost-host
+sudo apt-get update && sudo apt-get install -y git   # Debian images may not have git
 git clone https://github.com/farooqashar/bifrost-gateway.git
 cd bifrost-gateway
-./setup.sh                 # installs Docker, creates .env, prints a setup token
-nano .env                  # add the API keys you have (any subset)
-./setup.sh                 # renders config.json for those providers and starts Bifrost
+./setup.sh        # installs Docker, creates .env, prints a setup token: save it
+nano .env         # fill in any subset of provider keys
+./setup.sh        # renders config.json for those providers and starts Bifrost
+python3 test.py   # smoke test from the server itself
 ```
 
-`setup.sh` prints which providers it enabled and which it skipped.
+`setup.sh` prints which providers it enabled and which it skipped. Re-run it any time you change `.env`.
 
 ## 3. Connect from your laptop
 
 ```bash
-ssh -N -L 8080:localhost:8080 ubuntu@<VM_PUBLIC_IP>
+ssh -N -L 8080:localhost:8080 my-bifrost-host
 ```
 
-Leave that running, then:
+Leave that running, then open the **dashboard** at http://localhost:8080.
 
-- **Dashboard:** http://localhost:8080
-- **Test:** `python3 test.py` and `python3 test.py --fallback`
-
-### Lock the dashboard
-
-A fresh Bifrost has no password. Even behind the tunnel, set one: **Workspace → Config → Security → Password protect the dashboard**, then enter a username and password and paste `BIFROST_SETUP_TOKEN` from `.env`.
+**Lock the dashboard.** A fresh Bifrost has no password. Even behind the tunnel, set one: **Workspace → Config → Security → Password protect the dashboard**, enter a username and password, and paste `BIFROST_SETUP_TOKEN` from `.env`.
 
 ## 4. Use it like OpenAI
 
@@ -93,12 +92,37 @@ client = OpenAI(base_url="http://localhost:8080/v1", api_key="unused")
 r = client.chat.completions.create(
     model="anthropic/claude-haiku-4-5",          # any enabled provider/model
     messages=[{"role": "user", "content": "Hello via Bifrost"}],
-    extra_body={"fallbacks": ["openai/gpt-4o-mini", "gemini/gemini-2.5-flash"]},
+    extra_body={"fallbacks": ["gemini/gemini-2.5-flash", "azure/gpt-4o-mini"]},
 )
 print(r.choices[0].message.content)
 ```
 
 Drop-in base URLs also exist for native SDKs: `http://localhost:8080/openai`, `/anthropic`, `/genai`.
+
+To run `test.py` from your laptop through the tunnel, name the models since the laptop has no `config.json`: `TEST_MODELS=anthropic/claude-haiku-4-5 python3 test.py`.
+
+## Move to a new server
+
+Your dashboard login, virtual keys, budgets and logs live in `data/`; your API keys live in `.env`. Move both:
+
+```bash
+# old server
+cd bifrost-gateway && ./backup.sh          # writes bifrost-backup-<date>.tgz
+
+# laptop
+scp old-host:bifrost-gateway/bifrost-backup-*.tgz .
+scp bifrost-backup-*.tgz new-host:
+
+# new server
+sudo apt-get update && sudo apt-get install -y git
+git clone https://github.com/farooqashar/bifrost-gateway.git && cd bifrost-gateway
+./backup.sh restore ~/bifrost-backup-*.tgz
+./setup.sh
+```
+
+Then point your tunnel at the new host, check it works, delete the old server, and delete stray backup copies. They contain your API keys.
+
+Starting fresh instead? Skip the backup: clone, `./setup.sh`, fill in `.env`, `./setup.sh`.
 
 ## Things to try
 
@@ -111,13 +135,22 @@ Drop-in base URLs also exist for native SDKs: `http://localhost:8080/openai`, `/
 ## Operations
 
 ```bash
-sudo docker compose logs -f          # logs
-sudo docker compose pull && sudo docker compose up -d   # upgrade
-sudo docker compose down             # stop
+sudo docker compose logs -f                              # logs
+sudo docker compose pull && sudo docker compose up -d    # upgrade Bifrost
+git pull && ./setup.sh                                   # update this repo's setup
+sudo docker compose down                                 # stop
 ```
 
-Config made in the UI is stored in `data/config.db`. Re-running `render_config.py` with changed keys updates those providers' DB copies on the next restart. Removing a key from `.env` stops it being seeded, but a provider already in the database stays until you delete it in the UI.
+Config made in the UI is stored in `data/config.db`. Re-running `setup.sh` with changed keys updates those providers' DB copies. Removing a key from `.env` stops it being seeded, but a provider already in the database stays until you delete it in the UI.
+
+## Cost
+
+| Item | Cost |
+|---|---|
+| Bifrost | Free (Apache 2.0) |
+| VM | Free on Oracle A1 or GCP e2-micro free tiers; otherwise a few dollars a month |
+| LLM calls | **Not free**: billed by each provider at normal rates. Use cheap models, and set spend limits in each provider's console |
 
 ## Tear down
 
-`sudo docker compose down && rm -rf data`, then terminate the instance **and its boot volume** in the OCI console.
+`./backup.sh` if you might come back, then `sudo docker compose down && rm -rf data`. Delete the VM **and its boot disk** in the cloud console.

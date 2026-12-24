@@ -1,16 +1,29 @@
 #!/usr/bin/env bash
-# One-time setup on a fresh Oracle Cloud Ubuntu VM (Arm / Ampere A1 or x86).
-# Installs Docker + Compose, creates .env with a setup token, and starts Bifrost.
+# Set up Bifrost on any Ubuntu/Debian VM (Oracle, GCP, Linode/Akamai, ...),
+# Arm or x86. Safe to re-run: it skips steps that are already done.
+# Installs Docker + Compose, creates .env with a setup token, renders
+# config.json from the keys in .env, and starts Bifrost.
 # Usage: ./setup.sh
 set -euo pipefail
 
 cd "$(dirname "$0")"
 
+# 0. Small VMs (e.g. GCP e2-micro, 1 GB RAM): add 2 GB swap so Docker has room
+mem_mb=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
+if [ "$mem_mb" -lt 2000 ] && ! swapon --show | grep -q .; then
+  echo "==> ${mem_mb} MB RAM detected; adding 2 GB swap"
+  sudo fallocate -l 2G /swapfile
+  sudo chmod 600 /swapfile
+  sudo mkswap /swapfile >/dev/null
+  sudo swapon /swapfile
+  grep -q '^/swapfile' /etc/fstab || echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab >/dev/null
+fi
+
 # 1. Docker (official convenience script; includes the compose plugin)
 if ! command -v docker >/dev/null 2>&1; then
   echo "==> Installing Docker"
   curl -fsSL https://get.docker.com | sudo sh
-  sudo usermod -aG docker "$USER"
+  sudo usermod -aG docker "$(id -un)"
   echo "==> Docker installed. You were added to the 'docker' group;"
   echo "    commands below use sudo, or log out and back in to drop it."
 fi
@@ -42,5 +55,6 @@ sudo docker compose up -d --force-recreate
 sudo docker compose ps
 echo
 echo "Bifrost is listening on 127.0.0.1:8080 on this VM (not public)."
-echo "From your laptop:  ssh -L 8080:localhost:8080 ubuntu@<VM_PUBLIC_IP>"
+echo "From your laptop:  ssh -N -L 8080:localhost:8080 <your-ssh-host-alias>"
 echo "Then open:         http://localhost:8080"
+echo "Smoke test here:   python3 test.py"
