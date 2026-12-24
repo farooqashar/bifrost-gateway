@@ -18,3 +18,18 @@ services:
     volumes:
       - ./data:/app/data                          # SQLite config + request logs
       - ./config.json:/app/data/config.json:ro    # providers, seeded at startup
+
+  # Optional public URL via Cloudflare Tunnel (outbound only; no open ports).
+  # Enabled by setup.sh when CLOUDFLARE_TUNNEL_TOKEN is set in .env.
+  # Route the public hostname to http://bifrost:8080 with path ^/v1/ in the
+  # Cloudflare dashboard so only the API is public (see README).
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: bifrost-cloudflared
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    depends_on:
+      - bifrost
+    profiles: ["public"]

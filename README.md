@@ -131,6 +131,32 @@ curl localhost:8080/v1/chat/completions -H "Content-Type: application/json" -H "
 
 To run `test.py` from your laptop through the tunnel, pass the key and models since the laptop has no `.env` or `config.json`: `BIFROST_VIRTUAL_KEY=... TEST_MODELS=anthropic/claude-haiku-4-5 python3 test.py`.
 
+## Public URL (optional)
+
+By default only you can reach Bifrost, through the SSH tunnel. To call it from hosted apps (Cloudflare Workers, Vercel, a Discord bot), give it a public HTTPS URL with a **Cloudflare Tunnel**. The server connects outbound to Cloudflare, so no ports are opened. Every request still needs your virtual key (`x-bf-vk`).
+
+### Quick test URL (no account, temporary)
+
+```bash
+sudo docker run --rm --network bifrost-gateway_default cloudflare/cloudflared:latest \
+  tunnel --no-autoupdate --url http://bifrost:8080
+```
+
+It prints a random `https://<words>.trycloudflare.com` URL that works until you press Ctrl+C. This exposes the dashboard too (still behind its login), so use it for testing only.
+
+### Permanent URL on your own domain
+
+Needs a domain whose DNS is on Cloudflare.
+
+1. Cloudflare dashboard → **Zero Trust → Networks → Tunnels → Create a tunnel → Cloudflared**, name it `bifrost`.
+2. On the install step pick **Docker** and copy the token (the long string after `--token`). Don't run their command.
+3. **Public hostname:** subdomain `llm`, your domain, **Path** `^/v1/`, service type **HTTP**, URL `bifrost:8080`. The path rule keeps the dashboard off the internet; only the API is public.
+4. On the server: add `CLOUDFLARE_TUNNEL_TOKEN=<token>` to `.env` and run `./setup.sh`.
+
+Then call `https://llm.<your-domain>/v1/chat/completions` with the `x-bf-vk` header. To turn it off, blank the token and re-run `./setup.sh`.
+
+Moving servers? The tunnel token is in `.env`, so `backup.sh` carries it over and the same URL follows the gateway.
+
 ## Move to a new server
 
 Your dashboard login, virtual keys, budgets and logs live in `data/`; your API keys live in `.env`. Move both:

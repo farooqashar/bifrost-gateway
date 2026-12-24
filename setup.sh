@@ -65,10 +65,20 @@ if ! python3 render_config.py; then
   exit 0
 fi
 
+# 3b. Public URL: run the Cloudflare Tunnel container only when a token is set.
+# COMPOSE_PROFILES in .env makes plain `docker compose` commands include it too.
+sed -i '/^COMPOSE_PROFILES=/d' .env
+if grep -q '^CLOUDFLARE_TUNNEL_TOKEN=.' .env; then
+  echo "COMPOSE_PROFILES=public" >> .env
+  echo "==> Cloudflare Tunnel enabled (public URL)"
+else
+  sudo docker rm -f bifrost-cloudflared >/dev/null 2>&1 || true
+fi
+
 # 4. Start (recreate so a changed config.json is picked up)
 echo "==> Starting Bifrost"
 sudo docker compose pull
-sudo docker compose up -d --force-recreate
+sudo docker compose up -d --force-recreate --remove-orphans
 
 # Wait until Bifrost reports healthy (or show why it didn't)
 echo "==> Waiting for Bifrost to become healthy"
